@@ -316,7 +316,7 @@ case "$cmd" in
       "ss -ltnup")
         for p in $tcp_ports; do echo "tcp LISTEN 0 32 0.0.0.0:${p} 0.0.0.0:*"; done
         for p in $udp_ports; do echo "udp UNCONN 0 0 0.0.0.0:${p} 0.0.0.0:*"; done ;;
-      "ps -eo user=,args=")
+      "ps -eo user:32=,args=")
         echo "opencanary /opt/opencanary/venv/bin/python /opt/opencanary/venv/bin/twistd -noy /opt/opencanary/venv/bin/opencanary.tac --pidfile /var/run/opencanaryd.pid --uid=opencanary --gid=opencanary" ;;
       "tail -n 1 /var/log/opencanary/opencanary.log")
         echo '{"local_time_adjusted": "2026-12-23 14:00:00.000000", "logtype": 3000, "src_host": "10.120.1.50", "dst_port": 80}' ;;
@@ -498,8 +498,12 @@ inner=$(cat "$HARNESS_STATE/inner.log")
 check_contains "Inner: apt-Paketliste inkl. python3-venv" "$inner" "python3-venv"
 check_contains "Inner: venv-Anlage" "$inner" "python3 -m venv"
 check_contains "Inner: pip install opencanary" "$inner" 'pip install --quiet --no-cache-dir --upgrade "opencanary==${VERSION}"'
+check_not_contains "Inner: kein Setuptools-Upgrade gegen Pin" "$inner" "upgrade pip setuptools wheel"
 check_contains "Inner: Dienstbenutzer opencanary" "$inner" "useradd --system"
 check_contains "Inner: TLS-Zertifikat" "$inner" "openssl req -x509"
+check_contains "Inner: ssh.socket stoppen+maskieren" "$inner" "systemctl mask"
+check_contains "Inner: ssh.socket in Unit-Liste" "$inner" "ssh.socket ssh.service sshd-keygen.service"
+check_contains "Inner: postfix stoppen" "$inner" "systemctl disable --now postfix.service"
 
 curl_log=$(cat "$HARNESS_STATE/curl.log")
 check_contains "Curl: PyPI-Version" "$curl_log" "pypi.org/pypi/opencanary/json"

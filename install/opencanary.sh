@@ -508,6 +508,18 @@ for pkg in ca-certificates curl openssl python3 python3-venv jq iproute2 tzdata;
   dpkg -s "$pkg" >/dev/null 2>&1 || { echo "Paket ${pkg} fehlt nach apt-Installation." >&2; exit 1; }
 done
 timedatectl set-timezone Europe/Berlin >/dev/null 2>&1 || true
+
+# Das Proxmox-Debian-Template bringt echte Dienste mit, die Köder-Ports belegen:
+# ssh.socket/ssh.service (sshd) hört auf Port 22 – genau dem Fake-SSH-Köder.
+# Deshalb echten SSH-Dienst stoppen, deaktivieren und maskieren (Verwaltung
+# läuft ausschließlich über "pct enter" auf dem Proxmox-Host).
+for unit in ssh.socket ssh.service sshd-keygen.service; do
+  systemctl disable --now "$unit" >/dev/null 2>&1 || true
+  systemctl mask "$unit" >/dev/null 2>&1 || true
+done
+# Postfix (nur 127.0.0.1:25) wird für den Honeypot nicht gebraucht.
+systemctl disable --now postfix.service >/dev/null 2>&1 || true
+
 python3 --version
 INNER
   msg_ok "Laufzeit bereit"
@@ -541,7 +553,7 @@ chmod 640 /var/log/opencanary/opencanary.log
 if [ ! -x "$INSTALL_DIR/venv/bin/python" ]; then
   python3 -m venv "$INSTALL_DIR/venv"
 fi
-"$INSTALL_DIR/venv/bin/python" -m pip install --quiet --upgrade pip setuptools wheel
+"$INSTALL_DIR/venv/bin/python" -m pip install --quiet --upgrade pip
 "$INSTALL_DIR/venv/bin/python" -m pip install --quiet --no-cache-dir --upgrade "opencanary==${VERSION}"
 installed=$("$INSTALL_DIR/venv/bin/python" -c 'import opencanary; print(opencanary.__version__)')
 if [ "$installed" != "$VERSION" ]; then
@@ -709,7 +721,7 @@ verify() {
   fi
 
   # Nach dem Binden der Ports muss twistd auf den Dienstuser gedroppt sein.
-  ps_out=$(pct exec "$CTID" -- ps -eo user=,args= 2>/dev/null || true)
+  ps_out=$(pct exec "$CTID" -- ps -eo user:32=,args= 2>/dev/null || true)
   if printf '%s\n' "$ps_out" | LC_ALL=C awk '$1 == "opencanary" && $0 ~ /opencanary/ { found = 1 } END { exit(found ? 0 : 1) }'; then
     proc_ok=1
   fi
