@@ -1,0 +1,11 @@
+# Abhängigkeiten / Build-Artefakte
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+
+# Laufzeitdaten / Logs
+*.log
+*.pid
+*.sqlite3
+.DS_Store

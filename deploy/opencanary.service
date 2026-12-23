@@ -1,0 +1,26 @@
+[Unit]
+Description=OpenCanary Multi-Protocol Honeypot
+Documentation=https://github.com/HatchetMan111/OpenCanaryServer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# opencanaryd startet als root (bindet Ports < 1024) und droppt dann per
+# --uid/--gid auf den Systemuser opencanary. --dev = Vordergrund, damit
+# systemd den Prozess direkt verwaltet (--start wuerde selbst daemonisieren).
+# Ein evtl. liegengebliebener PID-File-Rest (nach Drop nicht loeschbar) wird
+# vor dem Start als root entfernt.
+ExecStartPre=-/bin/rm -f /var/run/opencanaryd.pid
+ExecStart=/opt/opencanary/venv/bin/opencanaryd --dev --uid=opencanary --gid=opencanary
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+Environment=HOME=/var/lib/opencanary
+Environment=PYTHONUNBUFFERED=1
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
