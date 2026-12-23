@@ -405,7 +405,7 @@ resolve_version() {
       | python3 -c 'import json,sys; print(json.load(sys.stdin).get("info",{}).get("version",""))' 2>/dev/null \
       || true)
     if [[ -z "$v" ]]; then
-      msg_warn "PyPI-Version nicht ermittelbar – nutze Fallback ${DEFAULT_OPENCANARY_VERSION}."
+      msg_warn "PyPI-Version nicht ermittelbar – nutze Fallback ${DEFAULT_OPENCANARY_VERSION}." >&2
       v="$DEFAULT_OPENCANARY_VERSION"
     fi
   fi
@@ -988,7 +988,9 @@ main() {
   create_container
   wait_for_container
   install_runtime
-  run_app_install_inner "$(resolve_version)"
+  local oc_version
+  oc_version=$(resolve_version)
+  run_app_install_inner "$oc_version"
   install_config_file
   setup_service
   pct exec "$CTID" -- systemctl restart "$SERVICE_NAME"
