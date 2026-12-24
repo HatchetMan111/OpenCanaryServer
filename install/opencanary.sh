@@ -9,7 +9,9 @@
 #            gefälschte Dienste (FTP, SSH, Telnet, HTTP/HTTPS, MySQL, MSSQL,
 #            Redis, RDP, VNC, MongoDB, SIP, NTP, TFTP, Git, HTTP-Proxy) locken
 #            Angreifer im Netz und schreiben jedes Ereignis als JSON-Zeile in
-#            /var/log/opencanary/opencanary.log.
+#            /var/log/opencanary/opencanary.log. Zusätzlich startet eine
+#            schlanke, passwortgeschützte Admin-Web-UI (Port 8081, Login admin
+#            + generiertes Passwort) mit Status- und Log-Ansicht.
 #  Aufruf (auf dem Proxmox-Host, als root):
 #      bash opencanary.sh [Optionen]
 #  Nicht-interaktiv (Automation):
@@ -23,6 +25,12 @@ APP_NAME="OpenCanary"
 APP_SLUG="opencanary"
 SERVICE_NAME="opencanary"
 SERVICE_USER="opencanary"
+ADMIN_SERVICE="opencanary-admin"
+ADMIN_DIR="/opt/opencanary/admin"
+ADMIN_ENV_FILE="/etc/opencanaryd/admin.env"
+ADMIN_USER="admin"
+ADMIN_PORT="${ADMIN_PORT:-8081}"
+ADMIN_PASSWORD="${ADMIN_PASSWORD:-}"
 INSTALL_DIR="/opt/opencanary"
 VENV_DIR="/opt/opencanary/venv"
 CONFIG_FILE="/etc/opencanaryd/opencanary.conf"
@@ -100,6 +108,10 @@ on_error() {
       pct exec "$CTID" -- systemctl status "$SERVICE_NAME" --no-pager -l 2>&1 | tail -n 20
       printf -- '---- journalctl -u %s -n 100 ----\n' "$SERVICE_NAME"
       pct exec "$CTID" -- journalctl -u "$SERVICE_NAME" -n 100 --no-pager 2>&1 | tail -n 100
+      printf -- '---- systemctl status %s ----\n' "$ADMIN_SERVICE"
+      pct exec "$CTID" -- systemctl status "$ADMIN_SERVICE" --no-pager -l 2>&1 | tail -n 15
+      printf -- '---- journalctl -u %s -n 60 ----\n' "$ADMIN_SERVICE"
+      pct exec "$CTID" -- journalctl -u "$ADMIN_SERVICE" -n 60 --no-pager 2>&1 | tail -n 60
       printf -- '---- Lauschende Ports ----\n'
       pct exec "$CTID" -- ss -ltnup 2>&1 | tail -n 40
       printf -- '---- %s (letzte 40 Zeilen) ----\n' "$OC_LOG_FILE"
@@ -128,10 +140,12 @@ Optionen:
 
 Umgebungsvariablen:
   CTID CPU RAM DISK UNPRIV BRIDGE STATIC_IP GATEWAY STORAGE TEMPLATE_STORAGE
-  CT_PASSWORD OPENCANARY_VERSION
+  CT_PASSWORD OPENCANARY_VERSION ADMIN_PORT ADMIN_PASSWORD
 
 Wichtig:
-  OpenCanary hat KEINE Web-UI. Port 22 im Container ist der Fake-SSH-Dienst,
+  Admin-Web-UI (Port ${ADMIN_PORT}): Login Benutzer "admin" + Passwort – wird am
+  Ende der Erfolgsmeldung angezeigt und steht in /etc/opencanaryd/admin.env.
+  OpenCanary selbst hat KEINE Web-UI. Port 22 im Container ist der Fake-SSH-Dienst,
   kein echter SSH-Server – Verwaltung nur über "pct enter <CTID>" auf dem Host.
   Log ansehen: pct exec <CTID> -- tail -n 50 -f ${OC_LOG_FILE} | jq .
 
@@ -280,6 +294,63 @@ installed_http_port() {
   printf '%s\n' "$p"
 }
 
+# ── Admin-Web-UI: Zugangsdaten + Dateien ─────────────────────────────────────
+generate_admin_password() {
+  openssl rand -hex 8
+}
+
+write_admin_env() {
+  printf 'ADMIN_USER=%s\nADMIN_PASSWORD=%s\n' "$ADMIN_USER" "$ADMIN_PASSWORD" \
+    | pct exec "$CTID" -- tee "$ADMIN_ENV_FILE" >/dev/null
+  pct exec "$CTID" -- chown root:"$SERVICE_USER" "$ADMIN_ENV_FILE"
+  pct exec "$CTID" -- chmod 640 "$ADMIN_ENV_FILE"
+}
+
+load_admin_credentials() {
+  local raw
+  raw=$(pct exec "$CTID" -- cat "$ADMIN_ENV_FILE" 2>/dev/null | tr -d '\r' || true)
+  ADMIN_USER=$(printf '%s\n' "$raw" | awk -F= '/^ADMIN_USER=/{sub(/^[^=]*=/,""); print; exit}')
+  ADMIN_PASSWORD=$(printf '%s\n' "$raw" | awk -F= '/^ADMIN_PASSWORD=/{sub(/^[^=]*=/,""); print; exit}')
+  [[ -n "$ADMIN_USER" ]] || ADMIN_USER="admin"
+  [[ -n "$ADMIN_PASSWORD" ]]
+}
+
+install_admin_file() { # <pfad relativ zu deploy/admin/> <ziel im CT>
+  local rel=$1 dest=$2 tmp size
+  tmp=$(mktemp)
+  if ! curl -fsSL --retry 3 --retry-delay 2 --max-time 30 \
+    -o "$tmp" "${REPO_RAW_URL}/deploy/admin/${rel}"; then
+    rm -f "$tmp"
+    msg_err "Admin-UI-Datei konnte nicht geladen werden: deploy/admin/${rel}"
+    exit 1
+  fi
+  size=$(stat -c%s "$tmp" 2>/dev/null || echo 0)
+  if ((size < 50)); then
+    rm -f "$tmp"
+    msg_err "Admin-UI-Datei ist unerwartet klein (${size} Bytes): deploy/admin/${rel}"
+    exit 1
+  fi
+  pct exec "$CTID" -- tee "$dest" >/dev/null < "$tmp"
+  rm -f "$tmp"
+  pct exec "$CTID" -- chmod 644 "$dest"
+}
+
+install_admin_ui() {
+  CURRENT_STAGE="Admin-Web-UI"
+  msg_info "Installiere Admin-Web-UI nach ${ADMIN_DIR} (Port ${ADMIN_PORT})"
+  pct exec "$CTID" -- install -d -m 755 "$ADMIN_DIR" "$ADMIN_DIR/static" "$ADMIN_DIR/static/icons"
+  local rel
+  for rel in opencanary_admin.py \
+    static/index.html static/style.css static/app.js \
+    static/manifest.webmanifest static/sw.js \
+    static/icons/favicon.svg static/icons/icon-192.png \
+    static/icons/icon-512.png static/icons/icon-512-maskable.png \
+    static/icons/apple-touch-icon-180.png; do
+    install_admin_file "$rel" "$ADMIN_DIR/$rel"
+  done
+  msg_ok "Admin-Web-UI-Dateien installiert"
+}
+
 # ── Validierung ──────────────────────────────────────────────────────────────
 validate_settings() {
   [[ "$CPU" =~ ^[0-9]+$ ]] && ((CPU >= 1 && CPU <= 64)) || {
@@ -297,6 +368,15 @@ validate_settings() {
     [[ -n "$GATEWAY" ]] || {
       msg_err "STATIC_IP gesetzt, aber GATEWAY fehlt."; exit 1; }
   fi
+  [[ "$ADMIN_PORT" =~ ^[0-9]+$ ]] && ((ADMIN_PORT >= 1024 && ADMIN_PORT <= 65535)) || {
+    msg_err "ADMIN_PORT muss zwischen 1024 und 65535 liegen (ist: ${ADMIN_PORT})."; exit 1; }
+  local reserved
+  for reserved in 21 22 23 69 80 123 443 1433 3306 3389 5060 5900 6379 8080 9418 27017; do
+    if ((ADMIN_PORT == reserved)); then
+      msg_err "ADMIN_PORT ${ADMIN_PORT} kollidiert mit Köder-Port ${reserved}."
+      exit 1
+    fi
+  done
   return 0
 }
 
@@ -615,26 +695,45 @@ install_config_file() {
 
 setup_service() {
   CURRENT_STAGE="systemd-Service"
-  local unit_tmp
+  local unit_tmp admin_unit_tmp
   unit_tmp=$(mktemp)
+  admin_unit_tmp=$(mktemp)
   msg_info "Lade systemd-Unit ${REPO_RAW_URL}/deploy/opencanary.service"
   if ! curl -fsSL --retry 3 --retry-delay 2 --max-time 30 \
     -o "$unit_tmp" "${REPO_RAW_URL}/deploy/opencanary.service"; then
-    rm -f "$unit_tmp"
+    rm -f "$unit_tmp" "$admin_unit_tmp"
     msg_err "systemd-Unit konnte nicht geladen werden."
     exit 1
   fi
   if ! grep -F 'ExecStart=/opt/opencanary/venv/bin/opencanaryd' "$unit_tmp" >/dev/null; then
-    rm -f "$unit_tmp"
+    rm -f "$unit_tmp" "$admin_unit_tmp"
     msg_err "systemd-Unit ungültig (ExecStart fehlt)."
     exit 1
   fi
   pct exec "$CTID" -- tee "$UNIT_FILE" >/dev/null < "$unit_tmp"
   rm -f "$unit_tmp"
-  pct exec "$CTID" -- chmod 644 "$UNIT_FILE"
+
+  msg_info "Lade systemd-Unit ${REPO_RAW_URL}/deploy/opencanary-admin.service"
+  if ! curl -fsSL --retry 3 --retry-delay 2 --max-time 30 \
+    -o "$admin_unit_tmp" "${REPO_RAW_URL}/deploy/opencanary-admin.service"; then
+    rm -f "$admin_unit_tmp"
+    msg_err "systemd-Unit für die Admin-Web-UI konnte nicht geladen werden."
+    exit 1
+  fi
+  if ! grep -F 'ExecStart=/usr/bin/python3 /opt/opencanary/admin/opencanary_admin.py' "$admin_unit_tmp" >/dev/null; then
+    rm -f "$admin_unit_tmp"
+    msg_err "systemd-Unit der Admin-Web-UI ungültig (ExecStart fehlt)."
+    exit 1
+  fi
+  sed -e "s/__ADMIN_PORT__/${ADMIN_PORT}/g" "$admin_unit_tmp" \
+    | pct exec "$CTID" -- tee "/etc/systemd/system/${ADMIN_SERVICE}.service" >/dev/null
+  rm -f "$admin_unit_tmp"
+
+  pct exec "$CTID" -- chmod 644 "$UNIT_FILE" "/etc/systemd/system/${ADMIN_SERVICE}.service"
   pct exec "$CTID" -- systemctl daemon-reload
   pct exec "$CTID" -- systemctl enable "$SERVICE_NAME" >/dev/null
-  msg_ok "Service ${SERVICE_NAME}.service aktiviert (Autostart)"
+  pct exec "$CTID" -- systemctl enable "$ADMIN_SERVICE" >/dev/null
+  msg_ok "Services ${SERVICE_NAME}.service und ${ADMIN_SERVICE}.service aktiviert (Autostart)"
 }
 
 # ── Verifikation ─────────────────────────────────────────────────────────────
@@ -652,8 +751,78 @@ show_diagnostics() {
   msg_info "---- Diagnose ----"
   pct exec "$CTID" -- systemctl status "$SERVICE_NAME" --no-pager -l 2>&1 | tail -n 20 || true
   pct exec "$CTID" -- journalctl -u "$SERVICE_NAME" -n 100 --no-pager 2>&1 || true
+  pct exec "$CTID" -- systemctl status "$ADMIN_SERVICE" --no-pager -l 2>&1 | tail -n 15 || true
+  pct exec "$CTID" -- journalctl -u "$ADMIN_SERVICE" -n 60 --no-pager 2>&1 || true
   pct exec "$CTID" -- ss -ltnup 2>&1 || true
   pct exec "$CTID" -- tail -n 40 "$OC_LOG_FILE" 2>&1 || true
+}
+
+verify_admin_ui() {
+  local i active=0 ok=1 health_ok=0 code body resp
+  for ((i = 1; i <= 30; i++)); do
+    if pct exec "$CTID" -- systemctl is-active --quiet "$ADMIN_SERVICE" 2>/dev/null; then
+      active=1
+      break
+    fi
+    sleep 2
+  done
+  if ((active)); then
+    msg_ok "Admin-UI-Service ${ADMIN_SERVICE} ist aktiv"
+  else
+    msg_err "Admin-UI-Service ${ADMIN_SERVICE} ist NICHT aktiv"
+    ok=0
+  fi
+
+  for ((i = 1; i <= 45; i++)); do
+    resp=$(curl -sS --max-time 5 -w $'\n%{http_code}' "http://${CT_IP}:${ADMIN_PORT}/health" 2>/dev/null || true)
+    code="${resp##*$'\n'}"
+    body="${resp%$'\n'*}"
+    if [[ "$code" == "200" && "$body" == *'"ok"'* ]]; then
+      health_ok=1
+      break
+    fi
+    sleep 2
+  done
+  if ((health_ok)); then
+    msg_ok "Admin-UI: GET http://${CT_IP}:${ADMIN_PORT}/health -> 200"
+  else
+    msg_err "Admin-UI antwortet nicht auf Port ${ADMIN_PORT} (HTTP ${code:-000})"
+    ok=0
+  fi
+
+  resp=$(curl -sS --max-time 8 -w $'\n%{http_code}' "http://${CT_IP}:${ADMIN_PORT}/" 2>/dev/null || true)
+  code="${resp##*$'\n'}"
+  body="${resp%$'\n'*}"
+  if [[ "$code" == "200" && "$body" == *"OpenCanary"* ]]; then
+    msg_ok "Admin-UI Login-Seite erreichbar"
+  else
+    msg_err "Admin-UI Login-Seite nicht erreichbar (HTTP ${code:-000})"
+    ok=0
+  fi
+
+  code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "http://${CT_IP}:${ADMIN_PORT}/api/status" 2>/dev/null || true)
+  if [[ "$code" == "401" ]]; then
+    msg_ok "Admin-UI API ohne Login blockiert (HTTP 401)"
+  else
+    msg_err "Admin-UI API nicht geschützt (HTTP ${code:-000}, erwartet 401)"
+    ok=0
+  fi
+
+  resp=$(curl -sS --max-time 8 -u "${ADMIN_USER}:${ADMIN_PASSWORD}" -w $'\n%{http_code}' \
+    "http://${CT_IP}:${ADMIN_PORT}/api/status" 2>/dev/null || true)
+  code="${resp##*$'\n'}"
+  body="${resp%$'\n'*}"
+  if [[ "$code" == "200" ]] && printf '%s' "$body" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("ok") is True and d.get("service") == "active"' 2>/dev/null; then
+    msg_ok "Admin-UI Login (${ADMIN_USER}) OK, Dienststatus active"
+  else
+    msg_err "Admin-UI Login/Status-API fehlgeschlagen (HTTP ${code:-000})"
+    ok=0
+  fi
+
+  if ((!ok)); then
+    return 1
+  fi
+  return 0
 }
 
 verify() {
@@ -736,6 +905,10 @@ verify() {
     ok=0
   fi
 
+  if ! verify_admin_ui; then
+    ok=0
+  fi
+
   if ((!ok)); then
     show_diagnostics
     msg_err "Installation unvollständig – siehe Ausgabe oben."
@@ -749,9 +922,18 @@ summary() {
   ver=$(pct exec "$CTID" -- cat "$INSTALL_DIR/VERSION" 2>/dev/null | tr -d '\r\n' || true)
   [[ -n "$ver" ]] || ver="${OPENCANARY_VERSION:-unbekannt}"
   http_port=$(installed_http_port)
+  if [[ -z "$ADMIN_PASSWORD" ]]; then
+    load_admin_credentials || true
+  fi
 
   printf '\n'
   msg_ok "${APP_NAME} wurde erfolgreich ${verdict} (Version ${ver})."
+  printf '  Admin-Web-UI: %shttp://%s:%s/%s\n' "$GN" "$CT_IP" "$ADMIN_PORT" "$CL"
+  if [[ -n "$ADMIN_PASSWORD" ]]; then
+    printf '  Admin-Login : Benutzer %s / Passwort %s\n' "$ADMIN_USER" "$ADMIN_PASSWORD"
+  else
+    printf '  Admin-Login : siehe %s\n' "$ADMIN_ENV_FILE"
+  fi
   printf '  HTTP-Köder : %shttp://%s:%s/%s  (Fake-Synology-NAS-Login)\n' "$GN" "$CT_IP" "$http_port" "$CL"
   printf '  Köder-Ports: 21, 22*, 23, 69/udp, 80, 123/udp, 443, 1433, 3306, 3389, 5060/udp, 5900, 6379, 8080, 9418, 27017\n'
   printf '               * Port 22 ist der Fake-SSH-Dienst – kein echter SSH-Server!\n'
@@ -804,10 +986,28 @@ update_script() {
   conf_hash_before=$(pct exec "$CTID" -- sha256sum "$CONFIG_FILE" 2>/dev/null | awk '{print $1}' | tr -d '\r' || true)
   msg_info "Aktualisiere ${APP_NAME}: ${old_ver} -> ${new_ver}"
 
+  # Admin-Zugangsdaten: bestehende behalten, nur anlegen wenn Datei fehlt.
+  if pct exec "$CTID" -- test -f "$ADMIN_ENV_FILE"; then
+    if load_admin_credentials; then
+      msg_info "Bestehende Admin-Web-UI-Zugangsdaten bleiben erhalten (Benutzer: ${ADMIN_USER})"
+    else
+      ADMIN_USER="admin"
+      ADMIN_PASSWORD=$(generate_admin_password)
+      write_admin_env
+      msg_warn "Admin-Zugangsdaten-Datei war unvollständig – neue Zugangsdaten generiert."
+    fi
+  else
+    ADMIN_USER="admin"
+    [[ -n "$ADMIN_PASSWORD" ]] || ADMIN_PASSWORD=$(generate_admin_password)
+    write_admin_env
+    msg_ok "Admin-Web-UI-Zugangsdaten neu angelegt"
+  fi
+
   run_app_install_inner "$new_ver"
   install_config_file
+  install_admin_ui
   setup_service
-  pct exec "$CTID" -- systemctl restart "$SERVICE_NAME"
+  pct exec "$CTID" -- systemctl restart "$SERVICE_NAME" "$ADMIN_SERVICE"
   verify
 
   conf_hash_after=$(pct exec "$CTID" -- sha256sum "$CONFIG_FILE" 2>/dev/null | awk '{print $1}' | tr -d '\r' || true)
@@ -837,7 +1037,7 @@ status_script() {
   }
   require_ours_ct
 
-  local state act ver port resp code body events last_raw
+  local state act ver port resp code body events last_raw admin_act admin_code
   state=$(pct status "$CTID" 2>/dev/null | awk '{print $2}')
   printf 'CTID         : %s\n' "$CTID"
   printf 'Status       : %s\n' "${state:-unbekannt}"
@@ -861,6 +1061,16 @@ status_script() {
     printf 'HTTP-Status  : 200 (Fake-NAS-Login)\n'
   else
     printf 'HTTP-Status  : %s (unerwartet)\n' "${code:-000}"
+  fi
+  admin_act=$(pct exec "$CTID" -- systemctl is-active "$ADMIN_SERVICE" 2>/dev/null | tr -d '\r' || true)
+  printf 'Admin-UI     : http://%s:%s/ (Service: %s)\n' "${CT_IP:-unbekannt}" "$ADMIN_PORT" "${admin_act:-unbekannt}"
+  admin_code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 6 "http://${CT_IP}:${ADMIN_PORT}/health" 2>/dev/null || true)
+  printf 'Admin-Status : %s\n' "${admin_code:-000}"
+  if [[ -z "$ADMIN_PASSWORD" ]]; then
+    load_admin_credentials || true
+  fi
+  if [[ -n "$ADMIN_PASSWORD" ]]; then
+    printf 'Admin-Login  : Benutzer %s / Passwort %s\n' "$ADMIN_USER" "$ADMIN_PASSWORD"
   fi
   events=$(pct exec "$CTID" -- bash -c "wc -l < '$OC_LOG_FILE' 2>/dev/null" 2>/dev/null | tr -d ' \r' || true)
   printf 'Log-Events   : %s (Datei: %s)\n' "${events:-unbekannt}" "$OC_LOG_FILE"
@@ -995,7 +1205,12 @@ main() {
     fi
     ask "Root-Passwort für den Container (leer = generieren)" "$CT_PASSWORD" CT_PASSWORD
     [[ -n "$CT_PASSWORD" ]] || CT_PASSWORD=$(openssl rand -base64 12)
+    ask "Admin-Passwort für die Web-UI (Benutzer admin, leer = generieren)" "$ADMIN_PASSWORD" ADMIN_PASSWORD
     validate_settings
+  fi
+
+  if [[ -z "$ADMIN_PASSWORD" ]]; then
+    ADMIN_PASSWORD=$(generate_admin_password)
   fi
 
   select_storage
@@ -1008,8 +1223,10 @@ main() {
   oc_version=$(resolve_version)
   run_app_install_inner "$oc_version"
   install_config_file
+  write_admin_env
+  install_admin_ui
   setup_service
-  pct exec "$CTID" -- systemctl restart "$SERVICE_NAME"
+  pct exec "$CTID" -- systemctl restart "$SERVICE_NAME" "$ADMIN_SERVICE"
   verify
   summary
 }

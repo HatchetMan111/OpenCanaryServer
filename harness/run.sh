@@ -125,15 +125,16 @@ cat > "$BIN/curl" <<'EOF'
 #!/usr/bin/env bash
 set -uo pipefail
 S="${HARNESS_STATE:?}"
-out=""; wfmt=""; url=""; urls=()
+out=""; wfmt=""; url=""; auth=""
 args=("$@"); i=0
 while ((i < ${#args[@]})); do
   a="${args[$i]}"
   case "$a" in
     -o) i=$((i + 1)); out="${args[$i]:-}" ;;
     -w) i=$((i + 1)); wfmt="${args[$i]:-}" ;;
+    -u) i=$((i + 1)); auth="${args[$i]:-}" ;;
     --retry|--retry-delay|--max-time) i=$((i + 1)) ;;
-    http://*|https://*) url="$a"; urls+=("$a") ;;
+    http://*|https://*) url="$a" ;;
     *) : ;;
   esac
   i=$((i + 1))
@@ -145,42 +146,65 @@ if [[ "$url" == *"pypi.org/pypi/opencanary/json"* ]]; then
   exit 0
 fi
 
-if [[ "$url" == *"/deploy/opencanary.conf" ]]; then
-  if [[ -n "$out" && "$out" != "/dev/null" ]]; then
-    cp "$HARNESS_REPO/deploy/opencanary.conf" "$out"
-  else
-    cat "$HARNESS_REPO/deploy/opencanary.conf"
+if [[ "$url" == *"/deploy/"* ]]; then
+  rel="${url#*/deploy/}"
+  src="$HARNESS_REPO/deploy/$rel"
+  if [[ -f "$src" ]]; then
+    if [[ -n "$out" && "$out" != "/dev/null" ]]; then
+      cp "$src" "$out"
+    else
+      cat "$src"
+    fi
+    exit 0
   fi
-  exit 0
 fi
 
-if [[ "$url" == *"/deploy/opencanary.service" ]]; then
+emit_body_code() {
+  local body="$1" code="$2"
   if [[ -n "$out" && "$out" != "/dev/null" ]]; then
-    cp "$HARNESS_REPO/deploy/opencanary.service" "$out"
-  else
-    cat "$HARNESS_REPO/deploy/opencanary.service"
+    printf '%s' "$body" > "$out"
   fi
-  exit 0
-fi
-
-if [[ "$url" == "http://10.120.1.150"* || "$url" == "http://127.0.0.1"* ]]; then
-  body='<html><title>Synology RackStation - DemoSite</title><body>Synology DiskStation</body></html>'
   if [[ "$wfmt" == *$'\n'* ]]; then
-    printf '%s\n200' "$body"
+    printf '%s\n%s' "$body" "$code"
   elif [[ "$wfmt" == *"%{http_code}"* ]]; then
-    printf '200'
+    printf '%s' "$code"
   else
     printf '%s' "$body"
   fi
+}
+
+if [[ "$url" =~ ^http://10\.120\.1\.150:([0-9]+)(/.*)?$ ]]; then
+  port="${BASH_REMATCH[1]}"
+  path="${BASH_REMATCH[2]:-/}"
+  if [[ "$port" != "80" ]]; then
+    if [[ "$path" == "/health" ]]; then
+      emit_body_code '{"status": "ok"}' 200
+    elif [[ "$path" == "/api/status"* ]]; then
+      if [[ -n "$auth" ]]; then
+        emit_body_code '{"ok": true, "service": "active", "version": "0.9.10", "stats": {"total": 3}}' 200
+      else
+        emit_body_code '{"error": "unauthorized"}' 401
+      fi
+    elif [[ "$path" == "/" || "$path" == "/index.html" ]]; then
+      emit_body_code '<!DOCTYPE html><html><head><title>OpenCanary Admin</title></head><body>OpenCanary Admin Login</body></html>' 200
+    else
+      emit_body_code '{"error": "not_found"}' 404
+    fi
+    exit 0
+  fi
+  emit_body_code '<html><title>Synology RackStation - DemoSite</title><body>Synology DiskStation</body></html>' 200
   exit 0
 fi
 
-# Fallback für unbekannte URLs: 200
-if [[ "$wfmt" == *$'\n'* ]]; then
-  printf 'OK\n200'
-elif [[ "$wfmt" == *"%{http_code}"* ]]; then
-  printf '200'
+if [[ "$url" == http://10.120.1.150* || "$url" == http://127.0.0.1* ]]; then
+  emit_body_code '<html><title>Synology RackStation - DemoSite</title><body>Synology DiskStation</body></html>' 200
+  exit 0
 fi
+
+if [[ -n "$out" && "$out" != "/dev/null" ]]; then
+  : > "$out"
+fi
+if [[ "$wfmt" == *$'\n'* ]]; then printf 'OK\n200'; elif [[ "$wfmt" == *"%{http_code}"* ]]; then printf '200'; fi
 exit 0
 EOF
 
@@ -303,6 +327,8 @@ case "$cmd" in
         echo "mock diag" ;;
       "cat /opt/opencanary/VERSION")
         cat "$fs/opt/opencanary/VERSION" 2>/dev/null || { echo "0.0.0"; exit 0; } ;;
+      "cat /etc/opencanaryd/admin.env")
+        cat "$fs/etc/opencanaryd/admin.env" 2>/dev/null || exit 1 ;;
       *"http.port"*)
         echo "80" ;;
       "sha256sum /etc/opencanaryd/opencanary.conf")
@@ -363,6 +389,7 @@ make_ct() { # <id> <hostname> [version]
   : > "$d/fs/opt/opencanary/venv/bin/opencanaryd"
   echo "$ver" > "$d/fs/opt/opencanary/VERSION"
   cp "$CONF" "$d/fs/etc/opencanaryd/opencanary.conf"
+  printf 'ADMIN_USER=admin\nADMIN_PASSWORD=AdminPass123\n' > "$d/fs/etc/opencanaryd/admin.env"
   cat > "$d/config" <<EOF
 hostname: ${hn}
 onboot: 1
@@ -381,6 +408,7 @@ run_sh() {
     BRIDGE="${BRIDGE:-}" STATIC_IP="${STATIC_IP:-}" GATEWAY="${GATEWAY:-}" \
     CT_PASSWORD="${CT_PASSWORD:-}" STORAGE="${STORAGE:-}" \
     TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-}" OPENCANARY_VERSION="${OPENCANARY_VERSION:-}" \
+    ADMIN_PORT="${ADMIN_PORT:-}" ADMIN_PASSWORD="${ADMIN_PASSWORD:-}" \
     MOCK_OPENCANARY_VERSION="${MOCK_OPENCANARY_VERSION:-0.9.10}" \
     PCT_CREATE_FAIL="${PCT_CREATE_FAIL:-0}" \
     bash "$SCRIPT" "$@" 2>"$HARNESS_STATE/err")
@@ -396,6 +424,7 @@ run_bash_c() {
     BRIDGE="${BRIDGE:-}" STATIC_IP="${STATIC_IP:-}" GATEWAY="${GATEWAY:-}" \
     CT_PASSWORD="${CT_PASSWORD:-}" STORAGE="${STORAGE:-}" \
     TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-}" OPENCANARY_VERSION="${OPENCANARY_VERSION:-}" \
+    ADMIN_PORT="${ADMIN_PORT:-}" ADMIN_PASSWORD="${ADMIN_PASSWORD:-}" \
     MOCK_OPENCANARY_VERSION="${MOCK_OPENCANARY_VERSION:-0.9.10}" \
     bash -c "$(cat "$SCRIPT")" "$@" 2>"$HARNESS_STATE/err")
   RC=$?
@@ -421,6 +450,20 @@ if python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert "logger" 
 else
   fail "deploy-conf: ungültiges JSON"
 fi
+ADMIN_UNIT="$REPO/deploy/opencanary-admin.service"
+check_contains "Admin-Unit: ExecStart python3" "$(cat "$ADMIN_UNIT")" "ExecStart=/usr/bin/python3 /opt/opencanary/admin/opencanary_admin.py"
+check_contains "Admin-Unit: Port-Platzhalter" "$(cat "$ADMIN_UNIT")" "--port __ADMIN_PORT__"
+check_contains "Admin-Unit: User opencanary" "$(cat "$ADMIN_UNIT")" "User=opencanary"
+check_contains "Admin-Unit: Restart=always" "$(cat "$ADMIN_UNIT")" "Restart=always"
+check_not_contains "Admin-Unit: kein User=root" "$(cat "$ADMIN_UNIT")" "User=root"
+if python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$REPO/deploy/admin/opencanary_admin.py" 2>/dev/null; then
+  pass "Admin-Backend: Python-Syntax OK"
+else
+  fail "Admin-Backend: Python-Syntax"
+fi
+for f in deploy/admin/static/index.html deploy/admin/static/app.js deploy/admin/static/style.css deploy/admin/static/manifest.webmanifest deploy/admin/static/sw.js deploy/admin/static/icons/favicon.svg deploy/admin/static/icons/icon-192.png deploy/admin/static/icons/icon-512.png deploy/admin/static/icons/icon-512-maskable.png deploy/admin/static/icons/apple-touch-icon-180.png; do
+  if [[ -s "$REPO/$f" ]]; then pass "Admin-Datei vorhanden: $f"; else fail "Admin-Datei fehlt/leer: $f"; fi
+done
 
 # Innere Heredoc-Skripte syntaktisch prüfen
 INNER_DIR="$MKROOT/inner"; mkdir -p "$INNER_DIR"
@@ -485,6 +528,17 @@ unit=$(cat "$HARNESS_STATE/ct/130/fs/etc/systemd/system/opencanary.service" 2>/d
 check_contains "Unit: ExecStart opencanaryd --dev" "$unit" "ExecStart=/opt/opencanary/venv/bin/opencanaryd --dev --uid=opencanary --gid=opencanary"
 check_contains "Unit: Restart=always" "$unit" "Restart=always"
 check_contains "Unit: ProtectHome" "$unit" "ProtectHome=true"
+admin_unit=$(cat "$HARNESS_STATE/ct/130/fs/etc/systemd/system/opencanary-admin.service" 2>/dev/null || true)
+check_contains "Admin-Unit: Port 8081 eingesetzt" "$admin_unit" "--port 8081"
+check_not_contains "Admin-Unit: kein Platzhalter mehr" "$admin_unit" "__ADMIN_PORT__"
+check_contains "Admin-Unit: User opencanary" "$admin_unit" "User=opencanary"
+if [[ -s "$HARNESS_STATE/ct/130/fs/opt/opencanary/admin/opencanary_admin.py" ]]; then pass "Admin-Datei im CT: opencanary_admin.py"; else fail "Admin-Datei im CT: opencanary_admin.py"; fi
+for f in static/index.html static/app.js static/style.css static/manifest.webmanifest static/sw.js static/icons/favicon.svg static/icons/icon-192.png static/icons/icon-512.png static/icons/icon-512-maskable.png static/icons/apple-touch-icon-180.png; do
+  if [[ -s "$HARNESS_STATE/ct/130/fs/opt/opencanary/admin/$f" ]]; then pass "Admin-Datei im CT: $f"; else fail "Admin-Datei im CT: $f"; fi
+done
+admin_env=$(cat "$HARNESS_STATE/ct/130/fs/etc/opencanaryd/admin.env" 2>/dev/null || true)
+check_contains "Admin-Env: Benutzer admin" "$admin_env" "ADMIN_USER=admin"
+check_contains "Admin-Env: generiertes Passwort" "$admin_env" "ADMIN_PASSWORD=TestPassw0rdX"
 
 cfg=$(cat "$HARNESS_STATE/ct/130/fs/etc/opencanaryd/opencanary.conf" 2>/dev/null || true)
 check_contains "Config: node_id" "$cfg" '"device.node_id": "opencanary-1"'
@@ -510,14 +564,21 @@ check_contains "Curl: PyPI-Version" "$curl_log" "pypi.org/pypi/opencanary/json"
 check_contains "Curl: Config-Download vom Repo" "$curl_log" "/deploy/opencanary.conf"
 check_contains "Curl: Unit-Download vom Repo" "$curl_log" "/deploy/opencanary.service"
 check_contains "Curl: HTTP-Köder-Check" "$curl_log" "http://10.120.1.150:80/"
+check_contains "Curl: Admin-Backend-Download" "$curl_log" "/deploy/admin/opencanary_admin.py"
+check_contains "Curl: Admin-Unit-Download" "$curl_log" "/deploy/opencanary-admin.service"
+check_contains "Curl: Admin-Health-Check" "$curl_log" "http://10.120.1.150:8081/health"
+check_contains "Curl: Admin-API-Check mit Login" "$curl_log" "-u admin:TestPassw0rdX"
 
 plog=$(cat "$HARNESS_STATE/pct.log")
 check_contains "pct: daemon-reload" "$plog" "systemctl daemon-reload"
 check_contains "pct: enable opencanary" "$plog" "systemctl enable opencanary"
-check_contains "pct: restart opencanary" "$plog" "systemctl restart opencanary"
+check_contains "pct: enable opencanary-admin" "$plog" "systemctl enable opencanary-admin"
+check_contains "pct: restart beide Services" "$plog" "systemctl restart opencanary opencanary-admin"
 
 check_contains "Summary: Version 0.9.10" "$OUT" "Version 0.9.10"
 check_contains "Summary: HTTP-Köder-URL" "$OUT" "http://10.120.1.150:80/"
+check_contains "Summary: Admin-Web-UI-URL" "$OUT" "http://10.120.1.150:8081/"
+check_contains "Summary: Admin-Login admin + Passwort" "$OUT" "Admin-Login : Benutzer admin / Passwort TestPassw0rdX"
 check_contains "Summary: SSH-Hinweis" "$OUT" "kein echter SSH-Server"
 check_contains "Summary: Update-URL mit RAW_URL" "$OUT" "raw.githubusercontent.com/HatchetMan111/OpenCanaryServer/main/install/opencanary.sh"
 check_contains "Summary: Status-Kommando" "$OUT" "-- --status"
@@ -527,6 +588,11 @@ check_contains "Verify: HTTP-Köder 200" "$OUT" "HTTP-Köder: GET http://10.120.
 check_contains "Verify: alle Köder-Ports" "$OUT" "Alle 13 TCP- und 3 UDP-Köder-Ports lauschen"
 check_contains "Verify: Logging-Event" "$OUT" "Logging: HTTP-Ereignis (logtype 3000)"
 check_contains "Verify: Privilegien-Drop" "$OUT" "läuft als Dienstuser opencanary"
+check_contains "Verify: Admin-UI-Service aktiv" "$OUT" "Admin-UI-Service opencanary-admin ist aktiv"
+check_contains "Verify: Admin-UI Health 200" "$OUT" "Admin-UI: GET http://10.120.1.150:8081/health -> 200"
+check_contains "Verify: Admin-UI Login-Seite" "$OUT" "Admin-UI Login-Seite erreichbar"
+check_contains "Verify: Admin-UI API 401" "$OUT" "Admin-UI API ohne Login blockiert (HTTP 401)"
+check_contains "Verify: Admin-UI Login OK" "$OUT" "Admin-UI Login (admin) OK, Dienststatus active"
 
 echo "== One-Liner-Formen (bash -c, \$0-Fallback, --, Copy-Paste-Zitat) =="
 new_state
@@ -564,7 +630,7 @@ new_state
   echo "local             dir     active        71126168        60000000        11126168   84.38%"
   echo "local-lvm     lvmthin     active       165195776        50000000       104857600   30.00%"
 } > "$HARNESS_STATE/pvesm.txt"
-CTID=140 CPU=2 RAM=2048 DISK=8 OPENCANARY_VERSION=0.9.9 run_sh --non-interactive
+CTID=140 CPU=2 RAM=2048 DISK=8 OPENCANARY_VERSION=0.9.9 ADMIN_PORT=8090 run_sh --non-interactive
 check_eq "Custom-Install Exit 0" "$RC" "0"
 ctargs=$(cat "$HARNESS_STATE/ct/140/args" 2>/dev/null || true)
 check_contains "Custom: rootfs local-lvm:8 (Thin-Pool bevorzugt)" "$ctargs" "--rootfs local-lvm:8"
@@ -574,6 +640,8 @@ check_contains "Custom: Version 0.9.9 angepinnt" "$(cat "$HARNESS_STATE/ct/140/f
 check_contains "Custom: innerer Install mit Version 0.9.9" "$(cat "$HARNESS_STATE/inner.log")" "bash -s -- 0.9.9 opencanary /opt/opencanary"
 check_contains "Custom: Summary Version 0.9.9" "$OUT" "Version 0.9.9"
 check_contains "Custom: Summary Storage local-lvm" "$OUT" "(local-lvm)"
+check_contains "Custom: Admin-Unit Port 8090" "$(cat "$HARNESS_STATE/ct/140/fs/etc/systemd/system/opencanary-admin.service" 2>/dev/null || true)" "--port 8090"
+check_contains "Custom: Admin-Summary URL Port 8090" "$OUT" "http://10.120.1.150:8090/"
 check_not_contains "Custom: keine PyPI-Abfrage bei Pin" "$(cat "$HARNESS_STATE/curl.log")" "pypi.org/pypi/opencanary/json"
 
 echo "== Static IP / Gateway =="
@@ -599,6 +667,14 @@ check_contains "DISK-Meldung" "$ERR" "DISK muss zwischen 4"
 new_state; RAM=1024 STORAGE=gibtsnicht run_sh --non-interactive
 check_eq "STORAGE unbekannt → Exit 1" "$RC" "1"
 check_contains "STORAGE-Meldung" "$ERR" "existiert nicht"
+
+new_state; ADMIN_PORT=8080 run_sh --non-interactive
+check_eq "ADMIN_PORT 8080 (Köder-Port) → Exit 1" "$RC" "1"
+check_contains "ADMIN_PORT-Kollision Meldung" "$ERR" "kollidiert mit Köder-Port 8080"
+check_not_contains "ADMIN_PORT-Fehler legt keinen CT an" "$(cat "$HARNESS_STATE/pct.log")" "create "
+new_state; ADMIN_PORT=70000 run_sh --non-interactive
+check_eq "ADMIN_PORT 70000 → Exit 1" "$RC" "1"
+check_contains "ADMIN_PORT-Bereichsmeldung" "$ERR" "ADMIN_PORT muss zwischen 1024 und 65535"
 
 new_state; CTID=142 STATIC_IP=192.168.50.20/24 run_sh --non-interactive
 check_eq "STATIC_IP ohne GATEWAY → Exit 1" "$RC" "1"
@@ -675,6 +751,9 @@ check_contains "--update Summary" "$OUT" "CTID       : 125"
 check_contains "--update: neue Version geschrieben" "$(cat "$HARNESS_STATE/ct/125/fs/opt/opencanary/VERSION" 2>/dev/null)" "0.9.10"
 check_contains "--update: Summary zeigt aktualisiert" "$OUT" "erfolgreich aktualisiert"
 check_contains "--update: Konfiguration erhalten" "$OUT" "Konfiguration erhalten"
+check_contains "--update: bestehende Admin-Creds erhalten" "$OUT" "Admin-Login : Benutzer admin / Passwort AdminPass123"
+check_contains "--update: Admin-Env unverändert" "$(cat "$HARNESS_STATE/ct/125/fs/etc/opencanaryd/admin.env" 2>/dev/null || true)" "ADMIN_PASSWORD=AdminPass123"
+check_contains "--update: Admin-Unit neu geschrieben" "$(cat "$HARNESS_STATE/ct/125/fs/etc/systemd/system/opencanary-admin.service" 2>/dev/null || true)" "--port 8081"
 
 echo "== Status =="
 new_state
@@ -686,6 +765,9 @@ check_contains "--status Service active" "$OUT" "Service      : active"
 check_contains "--status Version" "$OUT" "Version      : 0.9.10"
 check_contains "--status HTTP-Köder-URL" "$OUT" "HTTP-Köder   : http://10.120.1.150:80/"
 check_contains "--status HTTP 200" "$OUT" "HTTP-Status  : 200 (Fake-NAS-Login)"
+check_contains "--status Admin-UI" "$OUT" "Admin-UI     : http://10.120.1.150:8081/ (Service: active)"
+check_contains "--status Admin-Status" "$OUT" "Admin-Status : 200"
+check_contains "--status Admin-Login" "$OUT" "Admin-Login  : Benutzer admin / Passwort AdminPass123"
 check_contains "--status Log-Events" "$OUT" "Log-Events   : 3"
 check_contains "--status Letztes Event" "$OUT" "logtype=3000"
 check_contains "--status onboot" "$OUT" "onboot: 1"

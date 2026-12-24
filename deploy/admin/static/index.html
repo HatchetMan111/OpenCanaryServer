@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OpenCanary Admin</title>
+  <meta name="description" content="OpenCanary Honeypot – Status, Köder-Dienste und Ereignisse">
+  <meta name="theme-color" content="#0b1220">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="OpenCanary">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon-180.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div id="offline-banner" class="banner" role="status" hidden>
+    Offline – keine Verbindung zum OpenCanary-Server. Letzter Stand wird angezeigt, sobald die Verbindung zurück ist.
+  </div>
+
+  <section id="offline-view" class="center-view" hidden>
+    <div class="brand">
+      <img src="/icons/favicon.svg" width="40" height="40" alt="">
+      <span class="brand-title">OpenCanary</span><span class="brand-sub">Admin</span>
+    </div>
+    <div class="login-card">
+      <h1>Keine Verbindung</h1>
+      <p class="muted">Der OpenCanary-Admin-Dienst ist gerade nicht erreichbar. Bitte Netzwerk/Container prüfen und erneut versuchen.</p>
+      <button id="offline-retry" type="button" class="btn primary">Erneut versuchen</button>
+    </div>
+  </section>
+
+  <section id="login-view" class="center-view" hidden>
+    <div class="brand">
+      <img src="/icons/favicon.svg" width="40" height="40" alt="">
+      <span class="brand-title">OpenCanary</span><span class="brand-sub">Admin</span>
+    </div>
+    <form id="login-form" class="login-card" novalidate>
+      <h1>Anmelden</h1>
+      <p class="muted">Honeypot-Status und Ereignisse anzeigen</p>
+      <label for="username">Benutzer</label>
+      <input id="username" name="username" type="text" autocomplete="username" value="admin" required>
+      <label for="password">Passwort</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button type="submit" class="btn primary" id="login-submit">Anmelden</button>
+    </form>
+  </section>
+
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <div class="brand small">
+        <img src="/icons/favicon.svg" width="32" height="32" alt="">
+        <span class="brand-title">OpenCanary</span><span class="brand-sub">Admin</span>
+      </div>
+      <div class="top-actions">
+        <span id="service-pill" class="pill">…</span>
+        <button id="logout-btn" class="btn ghost" type="button">Abmelden</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div class="hero-row">
+        <div>
+          <h1>Honeypot-Übersicht</h1>
+          <p class="muted small" id="updated-at">Lade Daten …</p>
+        </div>
+        <button id="refresh-btn" class="btn primary" type="button">Aktualisieren</button>
+      </div>
+
+      <section class="stats" id="stats" aria-label="Kennzahlen"></section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Köder-Dienste</h2>
+          <span id="ports-summary" class="muted small"></span>
+        </div>
+        <div id="services" class="chips"></div>
+        <p id="disabled-services" class="muted small"></p>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Ereignisse</h2>
+          <span id="events-meta" class="muted small"></span>
+        </div>
+        <div class="toolbar">
+          <input id="search" type="search" placeholder="Suche (IP, Typ, Inhalt)…" aria-label="Ereignisse durchsuchen">
+          <select id="type-filter" aria-label="Ereignistyp filtern">
+            <option value="">Alle Typen</option>
+          </select>
+          <label class="check"><input id="autorefresh" type="checkbox" checked> Auto-Aktualisierung</label>
+        </div>
+        <div class="table-wrap">
+          <table id="events-table">
+            <thead>
+              <tr>
+                <th>Zeit</th>
+                <th>Typ</th>
+                <th>Quelle</th>
+                <th>Ziel-Port</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody id="events-body"></tbody>
+          </table>
+        </div>
+        <div id="events-cards" class="cards"></div>
+        <p id="empty-state" class="empty" hidden>Keine Ereignisse vorhanden.</p>
+      </section>
+
+      <footer class="foot">
+        <span id="foot-info"></span>
+      </footer>
+    </main>
+  </div>
+
+  <noscript>
+    <p class="noscript">Für die Admin-Oberfläche wird JavaScript benötigt.</p>
+  </noscript>
+</body>
+</html>
