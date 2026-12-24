@@ -258,15 +258,19 @@ require_ours_ct() {
 }
 
 find_existing_ct() {
+  # pct list zeigt in der letzten Spalte den CT-Hostnamen (Name). Direkt daraus
+  # lesen statt für jeden CT einzeln `pct config` aufzurufen – auf Hosts mit
+  # vielen CTs spart das ~30-60 s pro --status/--update/--uninstall.
   local id
-  while read -r id; do
-    [[ "$id" =~ ^[0-9]+$ ]] || continue
-    if [[ "$(ct_hostname "$id")" == "$APP_SLUG" ]]; then
-      printf '%s\n' "$id"
-      return 0
-    fi
-  done < <(pct list 2>/dev/null | awk 'NR>1 {print $1}' | sort -n)
-  return 1
+  id=$(pct list 2>/dev/null | awk -v n="$APP_SLUG" '
+    NR > 1 {
+      line = $0
+      sub(/[[:space:]]+$/, "", line)
+      nf = split(line, f, /[[:space:]]+/)
+      if (nf >= 3 && f[nf] == n) { print f[1]; exit }
+    }') || true
+  [[ -n "$id" ]] || return 1
+  printf '%s\n' "$id"
 }
 
 installed_http_port() {
