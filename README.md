@@ -166,7 +166,7 @@ Umgebungsvariablen: `CTID CPU RAM DISK UNPRIV BRIDGE STATIC_IP GATEWAY STORAGE T
 | Problem | Erklärung / Lösung |
 |---|---|
 | „Keine Web-UI/URL“ | OpenCanary ist Headless. Kein Port 8080-Dashboard; Logs per `jq`/SSH-Host oder eigene Auswertung (z. B. HoneyPotServer-Stack mit UI). |
-| Port 22 = Fake-SSH | Kein `sshd` im Container; wer per SSH rein will, landet im Köder. Verwaltung nur `pct enter`. |
+| Port 22 = Fake-SSH | Kein `sshd` im Container; wer per SSH rein will, landet im Köder. Verwaltung nur `pct enter`. Das Proxmox-Debian-13-Template bringt `openssh-server` samt `ssh.socket` auf Port 22 mit – der Installer stoppt, deaktiviert und maskiert `ssh.socket`/`ssh.service`/`sshd-keygen.service` sowie `postfix`, damit alle Köder-Ports frei sind. |
 | HTTP `/` liefert 302 | Der `nasLogin`-Skin leitet `/` auf `/index.html` um; `curl -L` oder direkt `/index.html` nutzen. |
 | `portscan` fehlt | Braucht iptables/Kernel-Rechte; in unprivileged LXC deaktiviert. Für Portscan-Erkennung privilegierten CT oder VM nutzen. |
 | SNMP/LLMNR nicht verfügbar | Scapy optionale Abhängigkeit: `/opt/opencanary/venv/bin/pip install 'opencanary[required-for-snmp]'` im CT, dann `snmp.enabled`/`llmnr.enabled` auf `true` und Service neu starten. |
@@ -178,9 +178,23 @@ Umgebungsvariablen: `CTID CPU RAM DISK UNPRIV BRIDGE STATIC_IP GATEWAY STORAGE T
 
 ## Tests / Live-Nachweis
 
-*(wird nach dem Live-Test auf ProxSmartHome ergänzt)*
+**Real auf Proxmox VE 9.1.1 getestet (2026-12-24, ProxSmartHome 10.120.1.11, Commit `2a552a1`):**
 
-**Mock-PVE-Harness (lokal, ohne echten Proxmox-Host):**
+- Frischer Install über den veröffentlichten One-Liner (`raw.githubusercontent.com/HatchetMan111/OpenCanaryServer/main/install/opencanary.sh`) → **Exit 0**
+- CT **121** `opencanary` @ **`10.120.1.104:80`**, Debian 13, **unprivileged**, `onboot: 1`, Storage `local`, 1 vCPU / 1024 MB / 4 GB
+- `systemctl is-active opencanary` = `active`; HTTP-Köder `GET http://10.120.1.104/` = `200` (Fake-Synology-NAS-Login)
+- **13 TCP- und 3 UDP-Köder-Ports** lauschen; Port 22 wird von `twistd` gehalten (kein sshd); `ssh.socket`/`ssh.service` = `masked`, `postfix` = `inactive`
+- Prozess läuft nach Portbindung als Dienstuser `opencanary` (Privilegien-Drop per `ps` geprüft)
+- Logging: HTTP-Request landet als JSON-Event (`logtype: 3000`) in `/var/log/opencanary/opencanary.log`
+- **Reboot-Test** (`pct reboot 121`): Service wieder `active`, HTTP 200, IP unverändert `10.120.1.104`, Port 22 wieder `twistd`, `onboot: 1`
+- **Update-Test** (`--update` über denselben veröffentlichten One-Liner): Exit 0, Version 0.9.10 → 0.9.10 (aktuellste PyPI-Version), Konfigurations-Hash vorher/nachher identisch (`2a5e5fe77270…`), Service + HTTP 200 grün
+- **Status-Test** (`--status` über denselben One-Liner): Exit 0, CT/Service/Version/HTTP/Log-Events korrekt
+- **Uninstall-Test** (`--uninstall --yes`, auch ohne `--id` per Auto-Detect): Exit 0, CT 121 inkl. Storage entfernt
+- Erreichbarkeit aus dem LAN (192.168.2.3): `GET http://10.120.1.104/` = `200`
+- Keine Web-UI/PWA: OpenCanary ist Headless-Daemon; UI-/Preview-Checks entfallen – Verifikation lief über HTTP-Köder, Ports, Prozess und JSON-Log
+- Live-Instanz bleibt laufen: **CT 121 `opencanary` @ `10.120.1.104:80`**
+
+**Mock-PVE-Harness (lokal, ohne echten Proxmox-Host): 160/160 Tests grün**
 
 ```bash
 bash harness/run.sh
