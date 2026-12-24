@@ -461,6 +461,8 @@ if python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$REPO/deplo
 else
   fail "Admin-Backend: Python-Syntax"
 fi
+check_contains "Admin-Backend: HEAD unterstützt" "$(cat "$REPO/deploy/admin/opencanary_admin.py")" "def do_HEAD"
+check_contains "Admin-Backend: Redis-Fehler-Summary" "$(cat "$REPO/deploy/admin/opencanary_admin.py")" "Fehler:"
 for f in deploy/admin/static/index.html deploy/admin/static/app.js deploy/admin/static/style.css deploy/admin/static/manifest.webmanifest deploy/admin/static/sw.js deploy/admin/static/icons/favicon.svg deploy/admin/static/icons/icon-192.png deploy/admin/static/icons/icon-512.png deploy/admin/static/icons/icon-512-maskable.png deploy/admin/static/icons/apple-touch-icon-180.png; do
   if [[ -s "$REPO/$f" ]]; then pass "Admin-Datei vorhanden: $f"; else fail "Admin-Datei fehlt/leer: $f"; fi
 done

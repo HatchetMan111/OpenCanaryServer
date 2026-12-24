@@ -206,7 +206,13 @@ def summarize_logdata(logdata: object) -> str:
             parts.append(f"Passwort: {logdata['PASSWORD']}")
         return " · ".join(parts)[:800]
     if "COMMAND" in logdata or "CMD" in logdata:
-        return str(logdata.get("COMMAND") or logdata.get("CMD"))[:800]
+        cmd = str(logdata.get("COMMAND") or logdata.get("CMD") or "").strip()
+        args = str(logdata.get("ARGS") or "").strip()
+        if cmd:
+            return f"{cmd} {args}".strip()[:800]
+        if logdata.get("ERROR"):
+            return f"Fehler: {logdata['ERROR']}"[:800]
+        return ""
     if "HEADERS" in logdata:
         return json.dumps(logdata["HEADERS"], ensure_ascii=False)[:800]
     parts = []
@@ -416,6 +422,7 @@ class AdminHandler(BaseHTTPRequestHandler):
     server_version = "OpenCanaryAdmin/1.0"
     sys_version = ""
     protocol_version = "HTTP/1.1"
+    _is_head = False
 
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
         return
@@ -443,6 +450,8 @@ class AdminHandler(BaseHTTPRequestHandler):
             for key, value in extra.items():
                 self.send_header(key, value)
         self.end_headers()
+        if self._is_head:
+            return
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -456,6 +465,8 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self._security_headers()
         self.end_headers()
+        if self._is_head:
+            return
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -483,6 +494,8 @@ class AdminHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         self._security_headers()
         self.end_headers()
+        if self._is_head:
+            return
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -515,6 +528,14 @@ class AdminHandler(BaseHTTPRequestHandler):
             self.send_text(HTTPStatus.NOT_FOUND, "Nicht gefunden\n")
             return
         self.send_static(target)
+
+    # HEAD: gleiche Header wie GET (Status, Content-Length, CSP), ohne Body
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._is_head = True
+        try:
+            self.do_GET()
+        finally:
+            self._is_head = False
 
     # GET
     def do_GET(self) -> None:  # noqa: N802
