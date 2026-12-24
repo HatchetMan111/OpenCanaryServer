@@ -928,12 +928,6 @@ summary() {
 
   printf '\n'
   msg_ok "${APP_NAME} wurde erfolgreich ${verdict} (Version ${ver})."
-  printf '  Admin-Web-UI: %shttp://%s:%s/%s\n' "$GN" "$CT_IP" "$ADMIN_PORT" "$CL"
-  if [[ -n "$ADMIN_PASSWORD" ]]; then
-    printf '  Admin-Login : Benutzer %s / Passwort %s\n' "$ADMIN_USER" "$ADMIN_PASSWORD"
-  else
-    printf '  Admin-Login : siehe %s\n' "$ADMIN_ENV_FILE"
-  fi
   printf '  HTTP-Köder : %shttp://%s:%s/%s  (Fake-Synology-NAS-Login)\n' "$GN" "$CT_IP" "$http_port" "$CL"
   printf '  Köder-Ports: 21, 22*, 23, 69/udp, 80, 123/udp, 443, 1433, 3306, 3389, 5060/udp, 5900, 6379, 8080, 9418, 27017\n'
   printf '               * Port 22 ist der Fake-SSH-Dienst – kein echter SSH-Server!\n'
@@ -959,6 +953,15 @@ summary() {
   printf '  Update     : bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --update\n' "$RAW_URL"
   printf '  Status     : bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --status\n' "$RAW_URL"
   printf '  Entfernen  : bash -c "$(wget --no-cache --no-cookies -qLO - %s)" -- --uninstall --yes\n' "$RAW_URL"
+  printf '\n  ══════════════════════════════════════════════════════════\n'
+  printf '  Admin-Zugang (direkt anmelden):\n'
+  printf '  Admin-Web-UI: %shttp://%s:%s/%s\n' "$GN" "$CT_IP" "$ADMIN_PORT" "$CL"
+  if [[ -n "$ADMIN_PASSWORD" ]]; then
+    printf '  Admin-Login : Benutzer %s / Passwort %s\n' "$ADMIN_USER" "$ADMIN_PASSWORD"
+  else
+    printf '  Admin-Login : siehe %s\n' "$ADMIN_ENV_FILE"
+  fi
+  printf '  ══════════════════════════════════════════════════════════\n'
 }
 
 # ── Update ───────────────────────────────────────────────────────────────────

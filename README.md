@@ -24,7 +24,7 @@ Zusätzlich installiert der Ein-Klick-Installer eine **passwortgeschützte Admin
 - **Login:** Benutzer `admin` + Passwort (`ADMIN_PASSWORD`)
   - Interaktiv: Der Installer fragt nach dem Passwort (leer = automatisch generieren).
   - Nicht-interaktiv: `ADMIN_PASSWORD=...` setzen oder leer lassen → generiert ein zufälliges Passwort (16 Hex-Zeichen).
-  - **Erfolgsmeldung am Ende** zeigt `Admin-Web-UI: http://<IP>:8081/` und `Admin-Login : Benutzer admin / Passwort ...` direkt zur Anmeldung.
+  - **Erfolgsmeldung am Ende** zeigt als hervorgehobenen Block `Admin-Zugang (direkt anmelden):`, `Admin-Web-UI: http://<IP>:8081/` und `Admin-Login : Benutzer admin / Passwort ...` direkt zur Anmeldung.
   - Gespeichert in `/etc/opencanaryd/admin.env` (`root:opencanary`, Modus `640`).
 - **Dashboard:**
   - Kennzahlen: Events gesamt, letzte 24 h, eindeutige Quellen, Dienststatus, aktive Köder-Dienste
@@ -268,7 +268,7 @@ Umgebungsvariablen: `CTID CPU RAM DISK UNPRIV BRIDGE STATIC_IP GATEWAY STORAGE T
   - Playwright-Bilanz: **66/66** lokal, **66/66** live über SSH-Tunnel, **16/16** live über LAN-URL + iPhone-Emulation
 - **Live-Instanz bleibt laufen:** **CT 121 `opencanary` @ `10.120.1.138`**, Admin-Web-UI: `http://10.120.1.138:8081/`, HTTP-Köder: `http://10.120.1.138/`
 
-**Mock-PVE-Harness (lokal, ohne echten Proxmox-Host): 219/219 Tests grün**
+**Mock-PVE-Harness (lokal, ohne echten Proxmox-Host): 220/220 Tests grün**
 
 ```bash
 bash harness/run.sh

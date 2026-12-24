@@ -579,6 +579,7 @@ check_contains "pct: restart beide Services" "$plog" "systemctl restart opencana
 
 check_contains "Summary: Version 0.9.10" "$OUT" "Version 0.9.10"
 check_contains "Summary: HTTP-Köder-URL" "$OUT" "http://10.120.1.150:80/"
+check_contains "Summary: Admin-Zugang-Block am Ende" "$OUT" "Admin-Zugang (direkt anmelden)"
 check_contains "Summary: Admin-Web-UI-URL" "$OUT" "http://10.120.1.150:8081/"
 check_contains "Summary: Admin-Login admin + Passwort" "$OUT" "Admin-Login : Benutzer admin / Passwort TestPassw0rdX"
 check_contains "Summary: SSH-Hinweis" "$OUT" "kein echter SSH-Server"
